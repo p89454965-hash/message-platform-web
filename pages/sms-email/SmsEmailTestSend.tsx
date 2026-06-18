@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2, Play, Send } from 'lucide-react';
 import { httpClient } from '../../services/httpClient';
+import { messageSceneApi } from '../../services/messageSceneApi';
 import { useToast } from '../../contexts/ToastContext';
+import type { SmsEmailScenario } from '../../types';
 
 type MessageType = '1' | '2' | '3';
 
@@ -12,6 +14,13 @@ const messageTypeOptions: { value: MessageType; label: string }[] = [
 ];
 
 const defaultParams = '{\n  "code": "123456"\n}';
+
+type AccountOption = {
+  id: string;
+  label: string;
+  supplierName: string;
+  messageType: number;
+};
 
 export const SmsEmailTestSend: React.FC = () => {
   const { showToast } = useToast();
@@ -24,7 +33,73 @@ export const SmsEmailTestSend: React.FC = () => {
   const [content, setContent] = useState('');
   const [templateParamText, setTemplateParamText] = useState(defaultParams);
   const [loading, setLoading] = useState(false);
+  const [sceneOptions, setSceneOptions] = useState<SmsEmailScenario[]>([]);
+  const [accountOptions, setAccountOptions] = useState<AccountOption[]>([]);
+  const [loadingScenes, setLoadingScenes] = useState(false);
+  const [loadingAccounts, setLoadingAccounts] = useState(false);
   const [result, setResult] = useState<unknown>(null);
+
+  useEffect(() => {
+    let ignore = false;
+    setLoadingScenes(true);
+    messageSceneApi.active()
+      .then(items => {
+        if (ignore) return;
+        setSceneOptions(items);
+        if ((!sceneCode.trim() || !items.some(item => item.code === sceneCode)) && items[0]?.code) {
+          setSceneCode(items[0].code);
+        }
+      })
+      .catch((error: any) => {
+        if (!ignore) showToast(error?.message || '加载场景失败', 'error');
+      })
+      .finally(() => {
+        if (!ignore) setLoadingScenes(false);
+      });
+    return () => {
+      ignore = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let ignore = false;
+    setAccountId('');
+    setAccountOptions([]);
+    if (!sceneCode.trim()) {
+      return () => {
+        ignore = true;
+      };
+    }
+    setLoadingAccounts(true);
+    httpClient('/test/message-server/resolveSceneAccounts', {
+      method: 'POST',
+      body: JSON.stringify({
+        sceneCode: sceneCode.trim(),
+        messageType: Number(messageType),
+      }),
+    })
+      .then(async response => {
+        const text = await response.text();
+        const data = text ? JSON.parse(text) : [];
+        if (!response.ok) {
+          throw new Error(data?.errorMessage || data?.message || text || `请求失败 (${response.status})`);
+        }
+        return Array.isArray(data) ? data : [];
+      })
+      .then(items => {
+        if (ignore) return;
+        setAccountOptions(items.map(mapAccountOption).filter(Boolean) as AccountOption[]);
+      })
+      .catch((error: any) => {
+        if (!ignore) showToast(error?.message || '加载账号失败', 'error');
+      })
+      .finally(() => {
+        if (!ignore) setLoadingAccounts(false);
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [sceneCode, messageType]);
 
   const parsedTemplateParam = useMemo(() => {
     try {
@@ -40,7 +115,7 @@ export const SmsEmailTestSend: React.FC = () => {
       return;
     }
     if (!sceneCode.trim()) {
-      showToast('场景编码不能为空', 'error');
+      showToast('请选择场景', 'error');
       return;
     }
     if (!receiver.trim()) {
@@ -106,8 +181,20 @@ export const SmsEmailTestSend: React.FC = () => {
           <Field label="App ID">
             <input value={appId} onChange={e => setAppId(e.target.value)} className="form-input" />
           </Field>
-          <Field label="场景编码">
-            <input value={sceneCode} onChange={e => setSceneCode(e.target.value)} className="form-input" />
+          <Field label="场景">
+            <select
+              value={sceneCode}
+              onChange={e => setSceneCode(e.target.value)}
+              className="form-input"
+              required
+            >
+              <option value="">{loadingScenes ? '加载中...' : '请选择场景'}</option>
+              {sceneOptions.map(item => (
+                <option key={item.id || item.code} value={item.code}>
+                  {item.name ? `${item.name}（${item.code}）` : item.code}
+                </option>
+              ))}
+            </select>
           </Field>
           <Field label="消息类型">
             <select value={messageType} onChange={e => setMessageType(e.target.value as MessageType)} className="form-input">
@@ -122,8 +209,22 @@ export const SmsEmailTestSend: React.FC = () => {
           <Field label="国际区号">
             <input value={areaCode} onChange={e => setAreaCode(e.target.value)} className="form-input" placeholder="国际短信填写，如 +60" />
           </Field>
-          <Field label="指定账号ID">
-            <input value={accountId} onChange={e => setAccountId(e.target.value)} className="form-input" placeholder="可选" />
+          <Field label="指定账号">
+            <select
+              value={accountId}
+              onChange={e => setAccountId(e.target.value)}
+              className="form-input"
+              disabled={!sceneCode.trim() || loadingAccounts}
+            >
+              <option value="">
+                {loadingAccounts ? '加载中...' : '不指定账号'}
+              </option>
+              {accountOptions.map(item => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
           </Field>
           <Field label="自由内容">
             <textarea value={content} onChange={e => setContent(e.target.value)} className="form-input min-h-28 resize-y" placeholder="可选，不填时使用账号模板内容" />
@@ -163,3 +264,17 @@ const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, 
     {children}
   </label>
 );
+
+function mapAccountOption(raw: Record<string, unknown>): AccountOption | null {
+  const id = String(raw.id ?? '').trim();
+  if (!id) return null;
+  const accountName = String(raw.accountName ?? raw.name ?? '').trim();
+  const supplierName = String(raw.supplierName ?? raw.supplierCode ?? '').trim();
+  const messageType = Number(raw.messageType ?? 0);
+  return {
+    id,
+    label: [accountName || `账号 ${id}`, supplierName].filter(Boolean).join(' / '),
+    supplierName,
+    messageType,
+  };
+}
