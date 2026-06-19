@@ -828,7 +828,7 @@ export const messageAccountApi = {
     return postJson<unknown>('/delete', { id: toMessageAccountNumericId(id) });
   },
 
-  async options(): Promise<unknown> {
-    return postJson<unknown>('/options', {});
+  async options(messageType?: number): Promise<unknown> {
+    return postJson<unknown>('/options', messageType == null ? {} : { messageType });
   },
 };

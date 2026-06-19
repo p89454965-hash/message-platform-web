@@ -18,6 +18,7 @@ import {
   extractSupplierNameFromOption,
   mapRawToAccount,
   messageAccountApi,
+  kindToMessageType,
   parseDefaultProviderIdFromOptions,
   parseDefaultSupplierNameFromOptions,
   parseMessageAccountFormOptions,
@@ -33,9 +34,6 @@ import {
   getAccountSupplierFieldLabel,
   getAccountSupplierFieldSpecs,
   getAccountSupplierPanelTitle,
-  doesSupplierSupportKind,
-  getSupportedAccountKinds,
-  normalizeAccountKindForSupplier,
   type AccountSupplierFieldKey,
   type SupplierResolveHints,
 } from '../../services/accountSupplierFields';
@@ -108,7 +106,7 @@ const wizardFormFieldsClass = 'space-y-2';
 const wizardFormRadioLabelClass = 'inline-flex cursor-pointer items-center gap-1.5 text-xs text-foreground';
 
 function draftSupplierCode(draft: WizardDraft): string {
-  return (draft.supplierCodeFromOptions ?? supplierCodeToApi(draft.vendor)).trim().toLowerCase();
+  return (draft.supplierCodeFromOptions ?? '').trim().toLowerCase();
 }
 
 function draftSupplierResolveHints(draft: WizardDraft): SupplierResolveHints {
@@ -116,13 +114,6 @@ function draftSupplierResolveHints(draft: WizardDraft): SupplierResolveHints {
     supplierName: draft.supplierNameFromOptions,
     vendor: draft.vendor,
   };
-}
-
-function withSupplierKindSync(draft: WizardDraft): WizardDraft {
-  const code = draftSupplierCode(draft);
-  if (!code) return draft;
-  const kind = normalizeAccountKindForSupplier(code, draft.kind, draftSupplierResolveHints(draft));
-  return kind === draft.kind ? draft : { ...draft, kind };
 }
 
 function supplierOptionCode(opt: LabelValueOption): string {
@@ -134,19 +125,6 @@ function supplierOptionCode(opt: LabelValueOption): string {
     .toLowerCase();
 }
 
-function supplierOptionSupportsKind(opt: LabelValueOption, kind: SmsEmailAccountKind): boolean {
-  const code = supplierOptionCode(opt);
-  const name = extractSupplierNameFromOption(opt) || String(opt.label ?? '');
-  return doesSupplierSupportKind(code, name, kind, { supplierName: name, vendor: parseVendor(code) });
-}
-
-function filterSuppliersForKind(
-  suppliers: LabelValueOption[],
-  kind: SmsEmailAccountKind
-): LabelValueOption[] {
-  return suppliers.filter(opt => supplierOptionSupportsKind(opt, kind));
-}
-
 function supplierOptionMatchesCode(opt: LabelValueOption, code: string): boolean {
   const c = code.trim().toLowerCase();
   if (!c) return false;
@@ -154,28 +132,20 @@ function supplierOptionMatchesCode(opt: LabelValueOption, code: string): boolean
 }
 
 function applyDraftKindChange(draft: WizardDraft, kind: SmsEmailAccountKind): WizardDraft {
-  const next = { ...draft, kind };
-  const code = draftSupplierCode(next);
-  if (!code) return next;
-  return supplierOptionSupportsKind(
-    { label: next.supplierNameFromOptions ?? '', value: next.supplierCodeFromOptions },
-    kind
-  ) || doesSupplierSupportKind(code, next.supplierNameFromOptions ?? '', kind, draftSupplierResolveHints(next))
-    ? next
-    : {
-        ...next,
-        supplierCodeFromOptions: undefined,
-        supplierNameFromOptions: undefined,
-        providerIdFromOptions: undefined,
-      };
+  return {
+    ...draft,
+    kind,
+    supplierCodeFromOptions: undefined,
+    supplierNameFromOptions: undefined,
+    providerIdFromOptions: undefined,
+  };
 }
 
 function applyFirstSupplierOption(
   base: WizardDraft,
   suppliers: LabelValueOption[]
 ): WizardDraft {
-  const list = filterSuppliersForKind(suppliers, base.kind);
-  const first = list[0];
+  const first = suppliers[0];
   if (!first) return base;
   const code = supplierOptionCode(first);
   const name = extractSupplierNameFromOption(first) || first.label;
@@ -249,10 +219,6 @@ const SupplierCredentialPanel: React.FC<{
     draft.supplierNameFromOptions,
     draft.vendor,
   ]);
-  const supportedKinds = useMemo(
-    () => getSupportedAccountKinds(supplierCode, resolveHints),
-    [supplierCode, resolveHints]
-  );
   const fieldSpecs = useMemo(
     () => getAccountSupplierFieldSpecs(supplierCode, draft.kind, resolveHints),
     [supplierCode, draft.kind, resolveHints]
@@ -269,14 +235,6 @@ const SupplierCredentialPanel: React.FC<{
     return (
       <p className="rounded-lg border border-dashed border-border bg-muted/20 px-3 py-6 text-center text-xs text-muted-foreground">
         请先选择供应商
-      </p>
-    );
-  }
-
-  if (supplierCode && supportedKinds.length > 0 && !supportedKinds.includes(draft.kind)) {
-    return (
-      <p className="rounded-lg border border-dashed border-amber-200 bg-amber-50/80 px-3 py-6 text-center text-xs text-amber-900 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-200">
-        当前供应商仅支持：{supportedKinds.map(k => accountKindLabel[k]).join('、')}
       </p>
     );
   }
@@ -440,6 +398,8 @@ export const SmsEmailAccountManagement: React.FC<{
     suppliers: LabelValueOption[];
     statuses: LabelValueOption[];
   }>({ messageTypes: [], suppliers: [], statuses: [] });
+  const [draftSuppliers, setDraftSuppliers] = useState<LabelValueOption[]>([]);
+  const [draftSuppliersLoading, setDraftSuppliersLoading] = useState(false);
   const [optionsDefaultProviderId, setOptionsDefaultProviderId] = useState<number | undefined>(undefined);
   const [optionsDefaultSupplierName, setOptionsDefaultSupplierName] = useState<string | undefined>(undefined);
 
@@ -472,15 +432,34 @@ export const SmsEmailAccountManagement: React.FC<{
     };
   }, []);
 
-  /** 新增弹窗已打开但 /options 晚到：补全默认供应商 */
+  /** 弹窗供应商完全由后端按消息类型返回，前端不再维护供应商能力规则。 */
   useEffect(() => {
-    if (!modalOpen || editingId) return;
-    if (formOptions.suppliers.length === 0) return;
-    setDraft(d => {
-      if ((d.supplierCodeFromOptions ?? '').trim()) return d;
-      return applyFirstSupplierOption(d, formOptions.suppliers);
-    });
-  }, [modalOpen, editingId, formOptions.suppliers]);
+    if (!modalOpen) return;
+    let cancelled = false;
+    setDraftSuppliersLoading(true);
+    messageAccountApi.options(kindToMessageType(draft.kind))
+      .then(json => {
+        if (cancelled) return;
+        const suppliers = parseMessageAccountFormOptions(json).suppliers;
+        setDraftSuppliers(suppliers);
+        setDraft(current => {
+          const code = draftSupplierCode(current);
+          if (code && suppliers.some(option => supplierOptionMatchesCode(option, code))) {
+            return current;
+          }
+          return applyFirstSupplierOption(current, suppliers);
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setDraftSuppliers([]);
+      })
+      .finally(() => {
+        if (!cancelled) setDraftSuppliersLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [modalOpen, draft.kind]);
 
   /** 应用场景与「发送场景」同源：pos-message-scene/page 全量（不传 status，含禁用） */
   useEffect(() => {
@@ -506,10 +485,7 @@ export const SmsEmailAccountManagement: React.FC<{
   const allScenariosSelected =
     scenarioRowIds.length > 0 && scenarioRowIds.every(id => draft.scenarioIds.includes(id));
 
-  const suppliersForDraftKind = useMemo(
-    () => filterSuppliersForKind(formOptions.suppliers, draft.kind),
-    [formOptions.suppliers, draft.kind]
-  );
+  const suppliersForDraftKind = draftSuppliers;
 
   const supplierSelectIndex = useMemo(() => {
     const list = suppliersForDraftKind;
@@ -575,7 +551,8 @@ export const SmsEmailAccountManagement: React.FC<{
   const openCreate = () => {
     setEditingId(null);
     setSaveExtras({});
-    setDraft(emptyDraft(formOptions.suppliers));
+    setDraftSuppliers([]);
+    setDraft(emptyDraft());
     setWizardStep(1);
     setScenarios([]);
     setModalOpen(true);
@@ -642,7 +619,7 @@ export const SmsEmailAccountManagement: React.FC<{
 
   const step1ValidateOptions = () => ({
     supplierCode: draftSupplierCode(draft),
-    hasSupplierOptions: formOptions.suppliers.length > 0,
+    hasSupplierOptions: true,
     hints: draftSupplierResolveHints(draft),
     remarkMaxLen: REMARK_MAX_LEN,
   });
@@ -1070,7 +1047,11 @@ export const SmsEmailAccountManagement: React.FC<{
                     <label htmlFor="sms-acct-supplier" className={wizardFormLabelClass}>
                       供应商 <ReqStar />
                     </label>
-                    {formOptions.suppliers.length > 0 ? (
+                    {draftSuppliersLoading ? (
+                      <div className="rounded border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                        加载供应商…
+                      </div>
+                    ) : draftSuppliers.length > 0 ? (
                       <select
                         id="sms-acct-supplier"
                         value={
@@ -1100,7 +1081,7 @@ export const SmsEmailAccountManagement: React.FC<{
                             supplierCodeToApi(parseVendor(`${opt.label}${opt.value ?? ''}`));
                           const name = extractSupplierNameFromOption(opt) || opt.label;
                           setDraft(prev =>
-                            withSupplierKindSync({
+                            ({
                               ...prev,
                               supplierCodeFromOptions: code,
                               supplierNameFromOptions: name,
@@ -1135,40 +1116,9 @@ export const SmsEmailAccountManagement: React.FC<{
                         )}
                       </select>
                     ) : (
-                      <div className="space-y-2">
-                        <p className="text-[11px] text-muted-foreground">暂无列表，临时选择：</p>
-                        <div className="flex flex-wrap gap-3">
-                          {(Object.keys(vendorLabel) as SmsEmailVendorCode[])
-                            .filter(v =>
-                              doesSupplierSupportKind(
-                                supplierCodeToApi(v),
-                                vendorLabel[v],
-                                draft.kind
-                              )
-                            )
-                            .map(v => (
-                            <label key={v} className={wizardFormRadioLabelClass}>
-                              <input
-                                type="radio"
-                                name="sms-acct-vendor"
-                                checked={draft.vendor === v}
-                                onChange={() =>
-                                  setDraft(prev =>
-                                    withSupplierKindSync({
-                                      ...prev,
-                                      vendor: v,
-                                      supplierCodeFromOptions: supplierCodeToApi(v),
-                                      supplierNameFromOptions: vendorLabel[v],
-                                    })
-                                  )
-                                }
-                                className="h-3.5 w-3.5 accent-primary"
-                              />
-                              <span>{vendorLabel[v]}</span>
-                            </label>
-                          ))}
-                        </div>
-                      </div>
+                      <p className="rounded border border-dashed border-border bg-muted/20 px-3 py-6 text-center text-xs text-muted-foreground">
+                        当前类型暂无可用供应商
+                      </p>
                     )}
                   </div>
 
@@ -1230,7 +1180,7 @@ export const SmsEmailAccountManagement: React.FC<{
                     <SupplierCredentialPanel
                       draft={draft}
                       setDraft={setDraft}
-                      suppliersFromOptions={formOptions.suppliers.length > 0}
+                      suppliersFromOptions
                     />
                   </div>
                 </div>
