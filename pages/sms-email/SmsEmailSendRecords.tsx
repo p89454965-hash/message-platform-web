@@ -234,11 +234,6 @@ const FALLBACK_MESSAGE_TYPE_OPTIONS: LabelValueOption[] = [
   { label: accountKindLabel.EMAIL, value: 3 },
 ];
 
-const FALLBACK_SUPPLIER_OPTIONS: LabelValueOption[] = [
-  { label: '阿里云', value: 'aliyun' },
-  { label: '腾讯云', value: 'tencent' },
-];
-
 /** 与 mos `SmsEmailSendRecord` 一致：datetime-local 选完强制分钟为 00 */
 function fixDatetimeLocalMinutesTo00(value: string): string {
   if (!value) return '';
@@ -330,9 +325,7 @@ function toChannel(v: any): SmsEmailChannel {
 }
 
 function toVendor(v: any): SmsEmailVendorCode {
-  const s = String(v ?? '').toUpperCase();
-  if (s.includes('TENCENT')) return 'TENCENT';
-  return 'ALIYUN';
+  return String(v ?? '').trim().toUpperCase() || 'UNKNOWN';
 }
 
 function toStatus(v: any): SmsEmailSendRecord['status'] {
@@ -440,7 +433,7 @@ function toSendRecord(raw: RawSendRecord, idx: number): SmsEmailSendRecord {
     scenarioName: sceneLabel,
     accountName: accountLabel,
     providerDisplay:
-      String(raw.supplierName ?? raw.providerName ?? '').trim() || vendorLabel[vendor],
+      String(raw.supplierName ?? raw.providerName ?? '').trim() || vendorLabel[vendor] || vendor,
     vendor,
     channel,
     sendTypeLabel,
@@ -604,10 +597,7 @@ export const SmsEmailSendRecords: React.FC<{ embedded?: boolean }> = ({ embedded
     [messageTypeOptions]
   );
 
-  const suppliersForSelect = useMemo(
-    () => (supplierOptions.length > 0 ? supplierOptions : FALLBACK_SUPPLIER_OPTIONS),
-    [supplierOptions]
-  );
+  const suppliersForSelect = useMemo(() => supplierOptions, [supplierOptions]);
 
   const applyFiltersAndSearch = () => {
     const { dateFrom, dateTo } = filterDraft;

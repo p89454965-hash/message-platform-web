@@ -136,6 +136,9 @@ export const SmsEmailTestSend: React.FC = () => {
     try {
       const body: Record<string, unknown> = {
         appId: appId.trim(),
+        requestId: typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `web-${Date.now()}-${Math.random().toString(16).slice(2)}`,
         sceneCode: sceneCode.trim(),
         receiver: receiver.trim(),
         messageType: Number(messageType),

@@ -34,7 +34,7 @@ export type SmsEmailProviderChannelType = SmsEmailChannel | 'BOTH';
 
 export type SmsEmailRecordStatus = 'active' | 'disabled';
 
-export type SmsEmailVendorCode = 'ALIYUN' | 'TENCENT' | 'ONBUKA' | 'AOKSEND';
+export type SmsEmailVendorCode = string;
 
 export type SmsEmailAccountKind = 'DOMESTIC_SMS' | 'INTL_SMS' | 'EMAIL';
 
@@ -61,6 +61,21 @@ export interface SmsEmailAccount {
   kind: SmsEmailAccountKind;
   accountName: string;
   vendor: SmsEmailVendorCode;
+  providerId?: number;
+  providerCode?: string;
+  providerName?: string;
+  providerConfig?: Record<string, unknown>;
+  configuredSecretKeys?: string[];
+  sceneBindings?: Array<{
+    sceneId: number;
+    sceneCode?: string;
+    sceneName?: string;
+    sortNo?: number;
+    templateCode?: string;
+    templateContent?: string;
+    sendConfig: Record<string, unknown>;
+  }>;
+  healthStatus?: string;
   forwardProxy?: string;
   signature: string;
   accessKeyIdMask: string;
