@@ -1,10 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronLeft, ChevronRight, RotateCw, Search } from 'lucide-react';
-import { Site, SmsEmailChannel, SmsEmailSendRecord, SmsEmailVendorCode } from '../../types';
+import { SmsEmailChannel, SmsEmailSendRecord, SmsEmailVendorCode } from '../../types';
 import { useToast } from '../../contexts/ToastContext';
 import { httpClient } from '../../services/httpClient';
-import { siteService } from '../../services/siteService';
 import {
   coerceOptionNumber,
   extractSupplierCodeFromOption,
@@ -274,7 +273,6 @@ type SendRecordFilterForm = {
   /** 「全部」或 /options suppliers 解析出的 supplierCode（小写） */
   supplierCode: 'ALL' | string;
   status: 'ALL' | 'success' | 'failed' | 'pending';
-  site: string;
   dateFrom: string;
   dateTo: string;
 };
@@ -285,7 +283,6 @@ const emptySendRecordFilters: SendRecordFilterForm = {
   messageType: 'ALL',
   supplierCode: 'ALL',
   status: 'ALL',
-  site: 'ALL',
   dateFrom: '',
   dateTo: '',
 };
@@ -464,7 +461,6 @@ export const SmsEmailSendRecords: React.FC<{ embedded?: boolean }> = ({ embedded
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [sites, setSites] = useState<Site[]>([]);
   const [messageTypeOptions, setMessageTypeOptions] = useState<LabelValueOption[]>([]);
   const [supplierOptions, setSupplierOptions] = useState<LabelValueOption[]>([]);
   const [page, setPage] = useState(1);
@@ -475,21 +471,6 @@ export const SmsEmailSendRecords: React.FC<{ embedded?: boolean }> = ({ embedded
   const patchDraft = (patch: Partial<SendRecordFilterForm>) => {
     setFilterDraft(prev => ({ ...prev, ...patch }));
   };
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const list = await siteService.getAllSites();
-        if (!cancelled) setSites(Array.isArray(list) ? list : []);
-      } catch {
-        if (!cancelled) setSites([]);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -540,8 +521,6 @@ export const SmsEmailSendRecords: React.FC<{ embedded?: boolean }> = ({ embedded
         if (filterApplied.status !== 'ALL')
           payload.sendStatus =
             filterApplied.status === 'success' ? 1 : filterApplied.status === 'failed' ? 2 : 0;
-        if (filterApplied.site !== 'ALL') payload.appId = filterApplied.site;
-
         const from = datetimeLocalToApiStart(filterApplied.dateFrom);
         const to = datetimeLocalToApiEnd(filterApplied.dateTo);
         if (from) payload.startTime = from;
@@ -756,29 +735,6 @@ export const SmsEmailSendRecords: React.FC<{ embedded?: boolean }> = ({ embedded
             <option value="pending">发送中</option>
             <option value="success">成功</option>
             <option value="failed">发送失败</option>
-          </select>
-        </div>
-
-        <div className="w-[140px] shrink-0">
-          <label htmlFor="sms-rec-site" className={mosFieldLabel}>
-            发送站点
-          </label>
-          <select
-            id="sms-rec-site"
-            className={`w-full ${MOS_NATIVE_CONTROL}`}
-            value={filterDraft.site}
-            onChange={e => {
-              patchDraft({ site: e.target.value });
-            }}
-          >
-            <option value="ALL">全部</option>
-            {sites
-              .filter(s => Boolean(s?.appId))
-              .map(s => (
-                <option key={s.appId} value={s.appId}>
-                  {s.name || s.appId}
-                </option>
-              ))}
           </select>
         </div>
 
